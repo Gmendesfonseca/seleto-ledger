@@ -1,2 +1,63 @@
 # seleto-ledger
-Double-entry ledger for Seleto's gig marketplace (Go): escrow funding and release posted exactly once from SQS events
+
+[![CI](https://github.com/Gmendesfonseca/seleto-ledger/actions/workflows/ci.yml/badge.svg)](https://github.com/Gmendesfonseca/seleto-ledger/actions/workflows/ci.yml)
+
+Double-entry ledger for Seleto's gig marketplace, written in Go. It consumes
+escrow events from SQS and posts them exactly once in effect, with the books'
+invariants enforced by Postgres.
+
+## Where it fits
+
+`seleto-marketplace` owns gigs and escrow and publishes `escrow.funded` and
+`escrow.released` through an outbox to the SQS queue `seleto-ledger-events`
+(Floci locally). The ledger is the financial record behind them;
+`seleto-backend` hosts the recruiting side of the platform. See
+[ADR 0001](docs/adr/0001-go-double-entry-ledger.md).
+
+Message body (at-least-once, deduped by `eventId`):
+
+```json
+{"eventId":"<uuid>","type":"escrow.funded","occurredAt":"2026-12-02T10:00:00Z",
+ "data":{"gigId":"g1","escrowId":"e1","companyId":"c1","profileId":"p1","amountCents":25000,"currency":"BRL"}}
+```
+
+## Accounts and postings
+
+Accounts are created on first use. Amounts are integer cents, BRL only.
+Balance = credits - debits.
+
+| Event | Debit | Credit |
+|---|---|---|
+| `escrow.funded` | `psp_clearing` | `escrow:<gigId>` |
+| `escrow.released` | `escrow:<gigId>` | `candidate_payable:<profileId>` |
+
+After fund and release: `escrow:<gig>` = 0, `candidate_payable:<profile>` =
+amount. A release without enough funded escrow is not posted: the message is
+retried after the visibility timeout and ends in the dead-letter queue.
+
+## Run
+
+```sh
+docker compose up -d --build        # postgres, floci, queue, ledger on 127.0.0.1:18080
+scripts/demo.sh                     # end-to-end demo incl. kill and restart
+scripts/test.sh                     # go test -race against a compose Postgres
+scripts/go.sh vet ./...             # any go command, in a container (no host Go)
+```
+
+Configuration: `DATABASE_URL`, `SQS_QUEUE_URL` (required), `SQS_ENDPOINT`,
+`SQS_REGION`, `HTTP_ADDR`.
+
+## HTTP API
+
+Internal only: no authentication, do not expose it publicly.
+
+- `GET /health`
+- `GET /balances/{account}` (URL-encoded, e.g. `escrow%3Agig-1`)
+- `GET /entries?account=...&limit=100`
+- `GET /invariants`: global line sum (expected 0), entry count
+
+## Guarantees
+
+- One entry per `eventId` (`processed_events` in the same transaction).
+- Messages are deleted after commit only; SIGTERM finishes the message in flight.
+- Entries must balance (deferred constraint trigger); history is append-only.
