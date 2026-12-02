@@ -1,5 +1,10 @@
 name: seleto-ledger
 
+x-aws-env: &aws-env
+  AWS_ACCESS_KEY_ID: test
+  AWS_SECRET_ACCESS_KEY: test
+  AWS_DEFAULT_REGION: us-east-1
+
 services:
   postgres:
     image: postgres:17.11-alpine
@@ -12,3 +17,45 @@ services:
       interval: 2s
       timeout: 3s
       retries: 30
+
+  # Local AWS emulator. Deliberately not published on a host port.
+  floci:
+    image: floci/floci:2.5.0
+
+  queue-init:
+    image: amazon/aws-cli:2.40.3
+    depends_on:
+      - floci
+    restart: "no"
+    environment: *aws-env
+    volumes:
+      - ./scripts/queue-init.sh:/queue-init.sh:ro
+    entrypoint: ["/bin/sh", "/queue-init.sh"]
+
+  ledger:
+    build: .
+    depends_on:
+      postgres:
+        condition: service_healthy
+      queue-init:
+        condition: service_completed_successfully
+    environment:
+      <<: *aws-env
+      DATABASE_URL: postgres://ledger:demo-only-not-a-secret@postgres:5432/ledger?sslmode=disable
+      SQS_ENDPOINT: http://floci:4566
+      SQS_REGION: us-east-1
+      SQS_QUEUE_URL: http://floci:4566/000000000000/seleto-ledger-events
+      PROCESS_DELAY: ${PROCESS_DELAY:-0s}
+    ports:
+      - "127.0.0.1:${LEDGER_PORT:-18080}:8080"
+
+  # One-off helper used by scripts/demo.sh to publish events.
+  aws:
+    image: amazon/aws-cli:2.40.3
+    profiles: ["tools"]
+    depends_on:
+      - queue-init
+    environment: *aws-env
+    volumes:
+      - ./scripts:/scripts:ro
+    entrypoint: ["/bin/sh"]
