@@ -11,7 +11,6 @@ import (
 	"time"
 )
 
-// EventType is the type of an escrow event published by the marketplace.
 type EventType string
 
 const (
@@ -36,7 +35,6 @@ var (
 
 var uuidPattern = regexp.MustCompile(`^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$`)
 
-// Event is the escrow event contract carried in the SQS message body.
 type Event struct {
 	EventID    string    `json:"eventId"`
 	Type       EventType `json:"type"`
@@ -44,7 +42,6 @@ type Event struct {
 	Data       EventData `json:"data"`
 }
 
-// EventData is the payload of an escrow event.
 type EventData struct {
 	GigID       string `json:"gigId"`
 	EscrowID    string `json:"escrowId"`
@@ -54,7 +51,6 @@ type EventData struct {
 	Currency    string `json:"currency"`
 }
 
-// ParseEvent decodes and validates a message body.
 func ParseEvent(body []byte) (Event, error) {
 	var ev Event
 	if err := json.Unmarshal(body, &ev); err != nil {
@@ -66,7 +62,6 @@ func ParseEvent(body []byte) (Event, error) {
 	return ev, nil
 }
 
-// Validate checks the event against the contract and the accounting rules.
 func (e Event) Validate() error {
 	switch {
 	case !uuidPattern.MatchString(e.EventID):

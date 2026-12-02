@@ -13,7 +13,6 @@ import (
 	"github.com/gmendesfonseca/seleto-ledger/internal/store"
 )
 
-// Books is what the API reads from.
 type Books interface {
 	Ping(ctx context.Context) error
 	Balance(ctx context.Context, name string) (int64, error)
@@ -26,7 +25,6 @@ const (
 	maxLimit     = 500
 )
 
-// New returns the API handler.
 func New(books Books) http.Handler {
 	mux := http.NewServeMux()
 

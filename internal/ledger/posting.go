@@ -2,7 +2,6 @@ package ledger
 
 import "fmt"
 
-// Direction is the side of a ledger line.
 type Direction string
 
 const (
@@ -14,10 +13,8 @@ const (
 // service provider.
 const AccountPSPClearing = "psp_clearing"
 
-// EscrowAccount is the liability held for one gig.
 func EscrowAccount(gigID string) string { return "escrow:" + gigID }
 
-// CandidatePayableAccount is the liability owed to one candidate profile.
 func CandidatePayableAccount(profileID string) string { return "candidate_payable:" + profileID }
 
 // Line is one side of a journal entry. AmountCents is always positive; the
@@ -28,7 +25,6 @@ type Line struct {
 	AmountCents int64     `json:"amountCents"`
 }
 
-// Entry is one journal entry produced by one event.
 type Entry struct {
 	EventID string
 	Type    EventType

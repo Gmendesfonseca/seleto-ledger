@@ -14,15 +14,12 @@ import (
 	"github.com/gmendesfonseca/seleto-ledger/internal/ledger"
 )
 
-// Store is the Postgres-backed ledger.
 type Store struct {
 	pool *pgxpool.Pool
 }
 
-// New wraps a connection pool.
 func New(pool *pgxpool.Pool) *Store { return &Store{pool: pool} }
 
-// Ping checks database connectivity.
 func (s *Store) Ping(ctx context.Context) error { return s.pool.Ping(ctx) }
 
 // Post books the event as one journal entry. It returns false, nil when the
@@ -122,10 +119,8 @@ func accountID(ctx context.Context, tx pgx.Tx, name string) (int64, error) {
 	return id, nil
 }
 
-// ErrAccountNotFound is returned for an account that was never used.
 var ErrAccountNotFound = errors.New("account not found")
 
-// Balance returns credits minus debits for the account.
 func (s *Store) Balance(ctx context.Context, name string) (int64, error) {
 	var id int64
 	if err := s.pool.QueryRow(ctx, `SELECT id FROM accounts WHERE name = $1`, name).Scan(&id); err != nil {
@@ -139,7 +134,6 @@ func (s *Store) Balance(ctx context.Context, name string) (int64, error) {
 	return balance, err
 }
 
-// EntryView is a journal entry with its lines, as served over HTTP.
 type EntryView struct {
 	ID         int64         `json:"id"`
 	EventID    string        `json:"eventId"`
@@ -148,7 +142,6 @@ type EntryView struct {
 	Lines      []ledger.Line `json:"lines"`
 }
 
-// Entries lists the entries that touch the account, oldest first.
 func (s *Store) Entries(ctx context.Context, account string, limit int) ([]EntryView, error) {
 	rows, err := s.pool.Query(ctx, `
 		SELECT e.id, e.event_id::text, e.type, e.occurred_at, a.name, l.direction, l.amount_cents
@@ -187,7 +180,6 @@ func (s *Store) Entries(ctx context.Context, account string, limit int) ([]Entry
 	return out, rows.Err()
 }
 
-// Invariants is the global health of the books.
 type Invariants struct {
 	LineSum    int64 `json:"lineSum"`
 	EntryCount int64 `json:"entryCount"`

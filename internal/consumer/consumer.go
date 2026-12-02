@@ -15,7 +15,6 @@ import (
 	"github.com/gmendesfonseca/seleto-ledger/internal/ledger"
 )
 
-// SQS is the subset of the SQS client the consumer uses.
 type SQS interface {
 	ReceiveMessage(ctx context.Context, in *sqs.ReceiveMessageInput, opts ...func(*sqs.Options)) (*sqs.ReceiveMessageOutput, error)
 	DeleteMessage(ctx context.Context, in *sqs.DeleteMessageInput, opts ...func(*sqs.Options)) (*sqs.DeleteMessageOutput, error)
@@ -27,7 +26,6 @@ type Poster interface {
 	Post(ctx context.Context, ev ledger.Event) (posted bool, err error)
 }
 
-// Consumer is the SQS receive-process-delete loop.
 type Consumer struct {
 	client   SQS
 	queueURL string
@@ -39,7 +37,6 @@ type Consumer struct {
 	ProcessDelay time.Duration
 }
 
-// New builds a consumer for the queue.
 func New(client SQS, queueURL string, poster Poster, log *slog.Logger) *Consumer {
 	return &Consumer{client: client, queueURL: queueURL, poster: poster, log: log}
 }
