@@ -14,6 +14,10 @@ import (
 	"github.com/gmendesfonseca/seleto-ledger/internal/ledger"
 )
 
+// balanceSum is the balance of the selected lines under the ledger's sign
+// convention: credits - debits.
+const balanceSum = `COALESCE(-SUM(signed_cents), 0)`
+
 type Store struct {
 	pool *pgxpool.Pool
 }
@@ -94,7 +98,7 @@ func requireFundedEscrow(ctx context.Context, tx pgx.Tx, account string, amount 
 		return fmt.Errorf("lock escrow: %w", err)
 	}
 	var balance int64
-	if err := tx.QueryRow(ctx, `SELECT COALESCE(-SUM(signed_cents), 0) FROM lines WHERE account_id = $1`, id).Scan(&balance); err != nil {
+	if err := tx.QueryRow(ctx, `SELECT `+balanceSum+` FROM lines WHERE account_id = $1`, id).Scan(&balance); err != nil {
 		return fmt.Errorf("escrow balance: %w", err)
 	}
 	if balance < amount {
@@ -127,15 +131,13 @@ func accountID(ctx context.Context, tx pgx.Tx, name string) (int64, error) {
 var ErrAccountNotFound = errors.New("account not found")
 
 func (s *Store) Balance(ctx context.Context, name string) (int64, error) {
-	var id int64
-	if err := s.pool.QueryRow(ctx, `SELECT id FROM accounts WHERE name = $1`, name).Scan(&id); err != nil {
-		if errors.Is(err, pgx.ErrNoRows) {
-			return 0, ErrAccountNotFound
-		}
-		return 0, err
-	}
 	var balance int64
-	err := s.pool.QueryRow(ctx, `SELECT COALESCE(-SUM(signed_cents), 0) FROM lines WHERE account_id = $1`, id).Scan(&balance)
+	err := s.pool.QueryRow(ctx, `SELECT `+balanceSum+`
+		FROM accounts a LEFT JOIN lines l ON l.account_id = a.id
+		WHERE a.name = $1 GROUP BY a.id`, name).Scan(&balance)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return 0, ErrAccountNotFound
+	}
 	return balance, err
 }
 
