@@ -139,6 +139,47 @@ func TestConcurrentDuplicatesPostOnce(t *testing.T) {
 	mustBalance(t, s, "escrow:g1", 100)
 }
 
+// The account is created by a transaction that commits only once Post is
+// already waiting on it, so Post's statement snapshot predates the new row.
+func TestPostSurvivesConcurrentFirstUseOfAnAccount(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	pool := newPool(t)
+	s := store.New(pool)
+
+	tx, err := pool.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tx.Rollback(context.Background()) //nolint:errcheck
+	mustExec(t, tx, `INSERT INTO accounts (name) VALUES ('psp_clearing')`)
+
+	ev := event(ledger.EscrowFunded, "g1", "p1", 100)
+	done := make(chan error, 1)
+	go func() {
+		_, err := s.Post(ctx, ev)
+		done <- err
+	}()
+
+	for waiting := false; !waiting; {
+		if err := pool.QueryRow(ctx, `SELECT EXISTS (
+			SELECT 1 FROM pg_stat_activity
+			WHERE datname = current_database() AND wait_event_type = 'Lock')`).Scan(&waiting); err != nil {
+			t.Fatalf("wait for the blocked post: %v", err)
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	if err := tx.Commit(ctx); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := <-done; err != nil {
+		t.Fatalf("post: %v", err)
+	}
+	mustBalance(t, s, "escrow:g1", 100)
+	mustBalance(t, s, "psp_clearing", -100)
+}
+
 func TestFundThenReleaseClearsEscrowAndCreditsCandidate(t *testing.T) {
 	s := store.New(newPool(t))
 	mustPost(t, s, event(ledger.EscrowFunded, "g1", "p1", 25000), true)

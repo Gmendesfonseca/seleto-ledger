@@ -113,6 +113,11 @@ func accountID(ctx context.Context, tx pgx.Tx, name string) (int64, error) {
 			INSERT INTO accounts (name) VALUES ($1) ON CONFLICT (name) DO NOTHING RETURNING id
 		)
 		SELECT id FROM ins UNION ALL SELECT id FROM accounts WHERE name = $1 LIMIT 1`, name).Scan(&id)
+	// A conflicting insert that committed during the statement is invisible to
+	// its snapshot, so it returns no row; a new statement sees the account.
+	if errors.Is(err, pgx.ErrNoRows) {
+		err = tx.QueryRow(ctx, `SELECT id FROM accounts WHERE name = $1`, name).Scan(&id)
+	}
 	if err != nil {
 		return 0, fmt.Errorf("account %s: %w", name, err)
 	}
