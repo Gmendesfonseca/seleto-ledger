@@ -16,7 +16,7 @@ import (
 type Books interface {
 	Ping(ctx context.Context) error
 	Balance(ctx context.Context, name string) (int64, error)
-	Entries(ctx context.Context, account string, limit int) ([]store.EntryView, error)
+	Entries(ctx context.Context, account string, after int64, limit int) ([]store.EntryView, error)
 	Invariants(ctx context.Context) (store.Invariants, error)
 }
 
@@ -64,7 +64,16 @@ func New(books Books) http.Handler {
 			}
 			limit = n
 		}
-		entries, err := books.Entries(r.Context(), account, limit)
+		var after int64
+		if raw := r.URL.Query().Get("after"); raw != "" {
+			n, err := strconv.ParseInt(raw, 10, 64)
+			if err != nil || n < 0 {
+				writeError(w, http.StatusBadRequest, "after must be a non-negative entry id")
+				return
+			}
+			after = n
+		}
+		entries, err := books.Entries(r.Context(), account, after, limit)
 		if err != nil {
 			serverError(w, err)
 			return

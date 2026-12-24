@@ -147,17 +147,19 @@ type EntryView struct {
 	Lines      []ledger.Line `json:"lines"`
 }
 
-func (s *Store) Entries(ctx context.Context, account string, limit int) ([]EntryView, error) {
+// Entries returns up to limit entries touching the account, oldest first,
+// starting after the entry id in after (0 starts at the first entry).
+func (s *Store) Entries(ctx context.Context, account string, after int64, limit int) ([]EntryView, error) {
 	rows, err := s.pool.Query(ctx, `
 		SELECT e.id, e.event_id::text, e.type, e.occurred_at, a.name, l.direction, l.amount_cents
 		FROM (
-			SELECT DISTINCT l.entry_id FROM lines l JOIN accounts a ON a.id = l.account_id WHERE a.name = $1
+			SELECT DISTINCT l.entry_id FROM lines l JOIN accounts a ON a.id = l.account_id WHERE a.name = $1 AND l.entry_id > $3
 			ORDER BY l.entry_id LIMIT $2
 		) hit
 		JOIN entries e ON e.id = hit.entry_id
 		JOIN lines l ON l.entry_id = e.id
 		JOIN accounts a ON a.id = l.account_id
-		ORDER BY e.id, l.id`, account, limit)
+		ORDER BY e.id, l.id`, account, limit, after)
 	if err != nil {
 		return nil, err
 	}

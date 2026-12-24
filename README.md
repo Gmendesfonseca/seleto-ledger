@@ -53,7 +53,10 @@ Internal only: no authentication, do not expose it publicly.
 
 - `GET /health`
 - `GET /balances/{account}` (URL-encoded, e.g. `escrow%3Agig-1`)
-- `GET /entries?account=...&limit=100`
+- `GET /entries?account=...&limit=100&after=0`: oldest first, at most 500 per
+  page; pass the last `id` of a page as `after` to get the next one. It pages
+  through history and is not a change feed: ids are assigned before commit, so
+  with several replicas a lower id can become visible after a higher one
 - `GET /invariants`: global line sum (expected 0), entry count
 
 ## Guarantees
