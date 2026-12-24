@@ -50,7 +50,7 @@ const (
 
 // Run polls until ctx is cancelled. A message already being processed when
 // the context is cancelled is finished and deleted; no new message starts.
-func (c *Consumer) Run(ctx context.Context) error {
+func (c *Consumer) Run(ctx context.Context) {
 	for ctx.Err() == nil {
 		out, err := c.client.ReceiveMessage(ctx, &sqs.ReceiveMessageInput{
 			QueueUrl:              aws.String(c.queueURL),
@@ -76,7 +76,6 @@ func (c *Consumer) Run(ctx context.Context) error {
 			c.handle(ctx, m)
 		}
 	}
-	return nil
 }
 
 func (c *Consumer) handle(ctx context.Context, m types.Message) {

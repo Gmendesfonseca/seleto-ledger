@@ -75,9 +75,7 @@ func run(t *testing.T, f *fakeSQS, p Poster) {
 	ctx, cancel := context.WithCancel(context.Background())
 	f.onReceive = cancel
 	c := New(f, "queue-url", p, slog.New(slog.NewTextHandler(io.Discard, nil)))
-	if err := c.Run(ctx); err != nil {
-		t.Fatalf("run: %v", err)
-	}
+	c.Run(ctx)
 }
 
 func TestMessageIsDeletedOnlyAfterPostCommits(t *testing.T) {
