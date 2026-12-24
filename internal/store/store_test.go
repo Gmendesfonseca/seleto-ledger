@@ -139,6 +139,47 @@ func TestConcurrentDuplicatesPostOnce(t *testing.T) {
 	mustBalance(t, s, "escrow:g1", 100)
 }
 
+// The account is created by a transaction that commits only once Post is
+// already waiting on it, so Post's statement snapshot predates the new row.
+func TestPostSurvivesConcurrentFirstUseOfAnAccount(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	pool := newPool(t)
+	s := store.New(pool)
+
+	tx, err := pool.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tx.Rollback(context.Background()) //nolint:errcheck
+	mustExec(t, tx, `INSERT INTO accounts (name) VALUES ('psp_clearing')`)
+
+	ev := event(ledger.EscrowFunded, "g1", "p1", 100)
+	done := make(chan error, 1)
+	go func() {
+		_, err := s.Post(ctx, ev)
+		done <- err
+	}()
+
+	for waiting := false; !waiting; {
+		if err := pool.QueryRow(ctx, `SELECT EXISTS (
+			SELECT 1 FROM pg_stat_activity
+			WHERE datname = current_database() AND wait_event_type = 'Lock')`).Scan(&waiting); err != nil {
+			t.Fatalf("wait for the blocked post: %v", err)
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	if err := tx.Commit(ctx); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := <-done; err != nil {
+		t.Fatalf("post: %v", err)
+	}
+	mustBalance(t, s, "escrow:g1", 100)
+	mustBalance(t, s, "psp_clearing", -100)
+}
+
 func TestFundThenReleaseClearsEscrowAndCreditsCandidate(t *testing.T) {
 	s := store.New(newPool(t))
 	mustPost(t, s, event(ledger.EscrowFunded, "g1", "p1", 25000), true)
@@ -156,12 +197,39 @@ func TestFundThenReleaseClearsEscrowAndCreditsCandidate(t *testing.T) {
 		t.Fatalf("invariants: %+v", inv)
 	}
 
-	entries, err := s.Entries(context.Background(), "escrow:g1", 100)
+	entries, err := s.Entries(context.Background(), "escrow:g1", 0, 100)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if len(entries) != 2 || len(entries[0].Lines) != 2 {
 		t.Fatalf("entries: %+v", entries)
+	}
+}
+
+func TestEntriesPageForwardFromACursor(t *testing.T) {
+	s := store.New(newPool(t))
+	for _, gig := range []string{"g1", "g2", "g3"} {
+		mustPost(t, s, event(ledger.EscrowFunded, gig, "p1", 100), true)
+	}
+	page := func(after int64) []store.EntryView {
+		t.Helper()
+		entries, err := s.Entries(context.Background(), "psp_clearing", after, 2)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return entries
+	}
+
+	first := page(0)
+	if len(first) != 2 {
+		t.Fatalf("first page: %+v", first)
+	}
+	second := page(first[1].ID)
+	if len(second) != 1 || second[0].ID <= first[1].ID || len(second[0].Lines) != 2 {
+		t.Fatalf("second page: %+v", second)
+	}
+	if last := page(second[0].ID); len(last) != 0 {
+		t.Fatalf("past the end: %+v", last)
 	}
 }
 

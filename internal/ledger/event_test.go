@@ -51,9 +51,6 @@ func TestFundedPostsPSPToEscrow(t *testing.T) {
 		{Account: "escrow:g1", Direction: Credit, AmountCents: 25000},
 	}
 	assertLines(t, entry.Lines, want)
-	if !entry.Balanced() {
-		t.Fatal("entry must balance")
-	}
 }
 
 func TestReleasedPostsEscrowToCandidatePayable(t *testing.T) {
@@ -68,22 +65,6 @@ func TestReleasedPostsEscrowToCandidatePayable(t *testing.T) {
 		{Account: "candidate_payable:p1", Direction: Credit, AmountCents: 25000},
 	}
 	assertLines(t, entry.Lines, want)
-	if !entry.Balanced() {
-		t.Fatal("entry must balance")
-	}
-}
-
-func TestBalancedDetectsMismatch(t *testing.T) {
-	e := Entry{Lines: []Line{
-		{Account: "a", Direction: Debit, AmountCents: 10},
-		{Account: "b", Direction: Credit, AmountCents: 9},
-	}}
-	if e.Balanced() {
-		t.Fatal("unequal lines must not balance")
-	}
-	if (Entry{}).Balanced() {
-		t.Fatal("empty entry must not balance")
-	}
 }
 
 func assertLines(t *testing.T, got, want []Line) {

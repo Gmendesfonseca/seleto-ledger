@@ -8,7 +8,6 @@ import (
 	"sort"
 	"strings"
 
-	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
@@ -64,9 +63,7 @@ func Migrate(ctx context.Context, pool *pgxpool.Pool) error {
 	return nil
 }
 
-func applyMigration(ctx context.Context, conn interface {
-	Begin(context.Context) (pgx.Tx, error)
-}, version, sqlText string) error {
+func applyMigration(ctx context.Context, conn *pgxpool.Conn, version, sqlText string) error {
 	tx, err := conn.Begin(ctx)
 	if err != nil {
 		return err

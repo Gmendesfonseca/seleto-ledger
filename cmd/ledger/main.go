@@ -82,8 +82,11 @@ func run(log *slog.Logger) error {
 
 	worker := consumer.New(client, queueURL, books, log)
 	worker.ProcessDelay = delay
-	workerDone := make(chan error, 1)
-	go func() { workerDone <- worker.Run(ctx) }()
+	workerDone := make(chan struct{})
+	go func() {
+		defer close(workerDone)
+		worker.Run(ctx)
+	}()
 	log.Info("ledger started", "http", srv.Addr, "queue", queueURL)
 
 	select {

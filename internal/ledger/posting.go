@@ -57,20 +57,3 @@ func (e Event) Entry() (Entry, error) {
 	}
 	return Entry{EventID: e.EventID, Type: e.Type, Lines: lines}, nil
 }
-
-// Balanced reports whether debits equal credits and the entry has at least
-// two lines. The database enforces the same rule; this is the early check.
-func (e Entry) Balanced() bool {
-	if len(e.Lines) < 2 {
-		return false
-	}
-	var sum int64
-	for _, l := range e.Lines {
-		if l.Direction == Debit {
-			sum += l.AmountCents
-		} else {
-			sum -= l.AmountCents
-		}
-	}
-	return sum == 0
-}

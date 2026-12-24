@@ -24,8 +24,8 @@ func (f fakeBooks) Balance(_ context.Context, name string) (int64, error) {
 	}
 	return b, nil
 }
-func (f fakeBooks) Entries(_ context.Context, account string, limit int) ([]store.EntryView, error) {
-	return []store.EntryView{{ID: int64(limit)}}, nil
+func (f fakeBooks) Entries(_ context.Context, account string, after int64, limit int) ([]store.EntryView, error) {
+	return []store.EntryView{{ID: after + int64(limit)}}, nil
 }
 func (f fakeBooks) Invariants(context.Context) (store.Invariants, error) {
 	return store.Invariants{LineSum: 0, EntryCount: 3, Balanced: true}, nil
@@ -73,6 +73,29 @@ func TestEntriesRequiresAccount(t *testing.T) {
 	}
 	if rec := get(t, h, "/entries?account=a"); rec.Code != 200 {
 		t.Fatalf("status %d", rec.Code)
+	}
+}
+
+func TestEntriesPassesTheCursorAndLimit(t *testing.T) {
+	h := New(fakeBooks{})
+	for path, want := range map[string]int64{
+		"/entries?account=a":                  defaultLimit,
+		"/entries?account=a&after=40&limit=2": 42,
+	} {
+		var out struct {
+			Entries []store.EntryView `json:"entries"`
+		}
+		if err := json.Unmarshal(get(t, h, path).Body.Bytes(), &out); err != nil {
+			t.Fatal(err)
+		}
+		if len(out.Entries) != 1 || out.Entries[0].ID != want {
+			t.Fatalf("%s: got %+v want id %d", path, out.Entries, want)
+		}
+	}
+	for _, raw := range []string{"abc", "-1", "1.5"} {
+		if rec := get(t, h, "/entries?account=a&after="+raw); rec.Code != 400 {
+			t.Fatalf("after=%s: status %d", raw, rec.Code)
+		}
 	}
 }
 

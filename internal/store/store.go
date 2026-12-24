@@ -14,6 +14,10 @@ import (
 	"github.com/gmendesfonseca/seleto-ledger/internal/ledger"
 )
 
+// balanceSum is the balance of the selected lines under the ledger's sign
+// convention: credits - debits.
+const balanceSum = `COALESCE(-SUM(signed_cents), 0)`
+
 type Store struct {
 	pool *pgxpool.Pool
 }
@@ -94,7 +98,7 @@ func requireFundedEscrow(ctx context.Context, tx pgx.Tx, account string, amount 
 		return fmt.Errorf("lock escrow: %w", err)
 	}
 	var balance int64
-	if err := tx.QueryRow(ctx, `SELECT COALESCE(-SUM(signed_cents), 0) FROM lines WHERE account_id = $1`, id).Scan(&balance); err != nil {
+	if err := tx.QueryRow(ctx, `SELECT `+balanceSum+` FROM lines WHERE account_id = $1`, id).Scan(&balance); err != nil {
 		return fmt.Errorf("escrow balance: %w", err)
 	}
 	if balance < amount {
@@ -113,6 +117,11 @@ func accountID(ctx context.Context, tx pgx.Tx, name string) (int64, error) {
 			INSERT INTO accounts (name) VALUES ($1) ON CONFLICT (name) DO NOTHING RETURNING id
 		)
 		SELECT id FROM ins UNION ALL SELECT id FROM accounts WHERE name = $1 LIMIT 1`, name).Scan(&id)
+	// A conflicting insert that committed during the statement is invisible to
+	// its snapshot, so it returns no row; a new statement sees the account.
+	if errors.Is(err, pgx.ErrNoRows) {
+		err = tx.QueryRow(ctx, `SELECT id FROM accounts WHERE name = $1`, name).Scan(&id)
+	}
 	if err != nil {
 		return 0, fmt.Errorf("account %s: %w", name, err)
 	}
@@ -122,15 +131,13 @@ func accountID(ctx context.Context, tx pgx.Tx, name string) (int64, error) {
 var ErrAccountNotFound = errors.New("account not found")
 
 func (s *Store) Balance(ctx context.Context, name string) (int64, error) {
-	var id int64
-	if err := s.pool.QueryRow(ctx, `SELECT id FROM accounts WHERE name = $1`, name).Scan(&id); err != nil {
-		if errors.Is(err, pgx.ErrNoRows) {
-			return 0, ErrAccountNotFound
-		}
-		return 0, err
-	}
 	var balance int64
-	err := s.pool.QueryRow(ctx, `SELECT COALESCE(-SUM(signed_cents), 0) FROM lines WHERE account_id = $1`, id).Scan(&balance)
+	err := s.pool.QueryRow(ctx, `SELECT `+balanceSum+`
+		FROM accounts a LEFT JOIN lines l ON l.account_id = a.id
+		WHERE a.name = $1 GROUP BY a.id`, name).Scan(&balance)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return 0, ErrAccountNotFound
+	}
 	return balance, err
 }
 
@@ -142,17 +149,19 @@ type EntryView struct {
 	Lines      []ledger.Line `json:"lines"`
 }
 
-func (s *Store) Entries(ctx context.Context, account string, limit int) ([]EntryView, error) {
+// Entries returns up to limit entries touching the account, oldest first,
+// starting after the entry id in after (0 starts at the first entry).
+func (s *Store) Entries(ctx context.Context, account string, after int64, limit int) ([]EntryView, error) {
 	rows, err := s.pool.Query(ctx, `
 		SELECT e.id, e.event_id::text, e.type, e.occurred_at, a.name, l.direction, l.amount_cents
 		FROM (
-			SELECT DISTINCT l.entry_id FROM lines l JOIN accounts a ON a.id = l.account_id WHERE a.name = $1
+			SELECT DISTINCT l.entry_id FROM lines l JOIN accounts a ON a.id = l.account_id WHERE a.name = $1 AND l.entry_id > $3
 			ORDER BY l.entry_id LIMIT $2
 		) hit
 		JOIN entries e ON e.id = hit.entry_id
 		JOIN lines l ON l.entry_id = e.id
 		JOIN accounts a ON a.id = l.account_id
-		ORDER BY e.id, l.id`, account, limit)
+		ORDER BY e.id, l.id`, account, limit, after)
 	if err != nil {
 		return nil, err
 	}
