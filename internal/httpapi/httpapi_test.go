@@ -79,7 +79,7 @@ func TestEntriesRequiresAccount(t *testing.T) {
 func TestEntriesPassesTheCursorAndLimit(t *testing.T) {
 	h := New(fakeBooks{})
 	for path, want := range map[string]int64{
-		"/entries?account=a":                 defaultLimit,
+		"/entries?account=a":                  defaultLimit,
 		"/entries?account=a&after=40&limit=2": 42,
 	} {
 		var out struct {
