@@ -1,7 +1,7 @@
 #!/bin/sh
 # Creates the event queue with a dead-letter queue behind it. A message that
-# is received five times without being deleted (an invalid event, or a release
-# whose funding never arrives) is moved to the dead-letter queue.
+# is received five times without being deleted (an invalid event, or a debit
+# whose funds never arrive) is moved to the dead-letter queue.
 set -eu
 
 ENDPOINT="http://floci:4566"

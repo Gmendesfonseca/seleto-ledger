@@ -238,8 +238,8 @@ func TestReleaseBeforeFundIsRejectedAndWritesNothing(t *testing.T) {
 	ev := event(ledger.EscrowReleased, "g1", "p1", 25000)
 
 	_, err := s.Post(context.Background(), ev)
-	if !errors.Is(err, ledger.ErrEscrowNotFunded) {
-		t.Fatalf("want ErrEscrowNotFunded, got %v", err)
+	if !errors.Is(err, ledger.ErrInsufficientFunds) {
+		t.Fatalf("want ErrInsufficientFunds, got %v", err)
 	}
 	if _, err := s.Balance(context.Background(), "escrow:g1"); !errors.Is(err, store.ErrAccountNotFound) {
 		t.Fatalf("escrow account must not be created, got %v", err)
@@ -257,8 +257,8 @@ func TestReleaseLargerThanEscrowIsRejected(t *testing.T) {
 	mustPost(t, s, event(ledger.EscrowFunded, "g1", "p1", 1000), true)
 
 	_, err := s.Post(context.Background(), event(ledger.EscrowReleased, "g1", "p1", 1001))
-	if !errors.Is(err, ledger.ErrEscrowNotFunded) {
-		t.Fatalf("want ErrEscrowNotFunded, got %v", err)
+	if !errors.Is(err, ledger.ErrInsufficientFunds) {
+		t.Fatalf("want ErrInsufficientFunds, got %v", err)
 	}
 	mustBalance(t, s, "escrow:g1", 1000)
 }
@@ -284,7 +284,7 @@ func TestConcurrentReleasesCannotOverdrawEscrow(t *testing.T) {
 	for err := range results {
 		if err == nil {
 			ok++
-		} else if !errors.Is(err, ledger.ErrEscrowNotFunded) {
+		} else if !errors.Is(err, ledger.ErrInsufficientFunds) {
 			t.Fatalf("unexpected error: %v", err)
 		}
 	}
@@ -292,6 +292,128 @@ func TestConcurrentReleasesCannotOverdrawEscrow(t *testing.T) {
 		t.Fatalf("%d releases succeeded, want 1", ok)
 	}
 	mustBalance(t, s, "escrow:g1", 0)
+}
+
+func TestRefundReturnsTheEscrowToThePSP(t *testing.T) {
+	s := store.New(newPool(t))
+	mustPost(t, s, event(ledger.EscrowFunded, "g1", "p1", 25000), true)
+	refund := event(ledger.EscrowRefunded, "g1", "p1", 25000)
+	mustPost(t, s, refund, true)
+	mustPost(t, s, refund, false)
+
+	mustBalance(t, s, "escrow:g1", 0)
+	mustBalance(t, s, "psp_clearing", 0)
+	mustNotPost(t, s, event(ledger.EscrowReleased, "g1", "p1", 25000))
+}
+
+func TestReleasedEscrowCannotBeRefunded(t *testing.T) {
+	s := store.New(newPool(t))
+	mustPost(t, s, event(ledger.EscrowFunded, "g1", "p1", 25000), true)
+	mustPost(t, s, event(ledger.EscrowReleased, "g1", "p1", 25000), true)
+
+	mustNotPost(t, s, event(ledger.EscrowRefunded, "g1", "p1", 25000))
+	mustBalance(t, s, "candidate_payable:p1", 25000)
+}
+
+// A debit that arrives before its funding is not posted and does not burn the
+// event id, so its redelivery posts.
+func TestRefundAndPayoutWaitForTheirFunds(t *testing.T) {
+	s := store.New(newPool(t))
+	refund := event(ledger.EscrowRefunded, "g1", "p1", 100)
+	mustNotPost(t, s, refund)
+	mustPost(t, s, event(ledger.EscrowFunded, "g1", "p1", 100), true)
+	mustPost(t, s, refund, true)
+
+	payout := event(ledger.PayoutPaid, "g2", "p2", 300)
+	mustNotPost(t, s, payout)
+	mustPost(t, s, event(ledger.EscrowFunded, "g2", "p2", 300), true)
+	mustNotPost(t, s, payout)
+	mustPost(t, s, event(ledger.EscrowReleased, "g2", "p2", 300), true)
+	mustPost(t, s, payout, true)
+	mustPost(t, s, payout, false)
+
+	mustBalance(t, s, "candidate_payable:p2", 0)
+	mustBalance(t, s, "psp_clearing", 0)
+}
+
+func TestConcurrentReleaseAndRefundCannotBothPost(t *testing.T) {
+	pool := newPool(t)
+	s := store.New(pool)
+	mustPost(t, s, event(ledger.EscrowFunded, "g1", "p1", 1000), true)
+
+	raceOnAccount(t, pool, s, "escrow:g1",
+		event(ledger.EscrowReleased, "g1", "p1", 1000),
+		event(ledger.EscrowRefunded, "g1", "p1", 1000))
+
+	mustBalance(t, s, "escrow:g1", 0)
+}
+
+func TestConcurrentPayoutsCannotOverdrawCandidate(t *testing.T) {
+	pool := newPool(t)
+	s := store.New(pool)
+	mustPost(t, s, event(ledger.EscrowFunded, "g1", "p1", 1000), true)
+	mustPost(t, s, event(ledger.EscrowReleased, "g1", "p1", 1000), true)
+
+	raceOnAccount(t, pool, s, "candidate_payable:p1",
+		event(ledger.PayoutPaid, "g1", "p1", 1000),
+		event(ledger.PayoutPaid, "g1", "p1", 1000))
+
+	mustBalance(t, s, "candidate_payable:p1", 0)
+	mustBalance(t, s, "psp_clearing", 0)
+}
+
+// raceOnAccount posts both events at once while the account row is locked, and
+// releases it only when both are waiting, so their transactions are sure to
+// overlap. Exactly one must post and the other must lack funds.
+func raceOnAccount(t *testing.T, pool *pgxpool.Pool, s *store.Store, account string, a, b ledger.Event) {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+
+	tx, err := pool.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tx.Rollback(context.Background()) //nolint:errcheck
+	mustExec(t, tx, `SELECT id FROM accounts WHERE name = $1 FOR UPDATE`, account)
+
+	results := make(chan error, 2)
+	for _, ev := range []ledger.Event{a, b} {
+		go func() {
+			_, err := s.Post(ctx, ev)
+			results <- err
+		}()
+	}
+
+	for waiting := 0; waiting < 2; {
+		if err := pool.QueryRow(ctx, `SELECT count(*) FROM pg_stat_activity
+			WHERE datname = current_database() AND wait_event_type = 'Lock'`).Scan(&waiting); err != nil {
+			t.Fatalf("wait for the blocked posts: %v", err)
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	if err := tx.Commit(ctx); err != nil {
+		t.Fatal(err)
+	}
+
+	posted := 0
+	for range 2 {
+		if err := <-results; err == nil {
+			posted++
+		} else if !errors.Is(err, ledger.ErrInsufficientFunds) {
+			t.Fatalf("unexpected error: %v", err)
+		}
+	}
+	if posted != 1 {
+		t.Fatalf("%d of the two events posted, want 1", posted)
+	}
+}
+
+func mustNotPost(t *testing.T, s *store.Store, ev ledger.Event) {
+	t.Helper()
+	if _, err := s.Post(context.Background(), ev); !errors.Is(err, ledger.ErrInsufficientFunds) {
+		t.Fatalf("post %s: want ErrInsufficientFunds, got %v", ev.Type, err)
+	}
 }
 
 func TestDatabaseRejectsUnbalancedLines(t *testing.T) {
