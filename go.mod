@@ -5,7 +5,7 @@ go 1.27.4
 require (
 	github.com/aws/aws-sdk-go-v2 v1.49.1
 	github.com/aws/aws-sdk-go-v2/config v1.33.29
-	github.com/aws/aws-sdk-go-v2/service/sqs v1.54.0
+	github.com/aws/aws-sdk-go-v2/service/sqs v1.54.1
 	github.com/jackc/pgx/v5 v5.13.0
 )
 
