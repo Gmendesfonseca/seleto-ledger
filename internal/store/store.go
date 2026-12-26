@@ -31,8 +31,9 @@ func (s *Store) Ping(ctx context.Context) error { return s.pool.Ping(ctx) }
 // lines commit in one transaction, so an event is posted at most once and a
 // crash leaves nothing half-written.
 //
-// A release needs a funded escrow with at least that balance, otherwise it
-// fails with ledger.ErrEscrowNotFunded and nothing is written.
+// Every debit except one on psp_clearing needs the account to hold at least
+// that amount, otherwise Post fails with ledger.ErrInsufficientFunds and
+// nothing is written.
 func (s *Store) Post(ctx context.Context, ev ledger.Event) (posted bool, err error) {
 	entry, err := ev.Entry()
 	if err != nil {
@@ -53,9 +54,11 @@ func (s *Store) Post(ctx context.Context, ev ledger.Event) (posted bool, err err
 		return false, nil
 	}
 
-	if ev.Type == ledger.EscrowReleased {
-		if err := requireFundedEscrow(ctx, tx, ledger.EscrowAccount(ev.Data.GigID), ev.Data.AmountCents); err != nil {
-			return false, err
+	for _, l := range entry.Lines {
+		if l.Direction == ledger.Debit && l.Account != ledger.AccountPSPClearing {
+			if err := requireFunds(ctx, tx, l.Account, l.AmountCents); err != nil {
+				return false, err
+			}
 		}
 	}
 
@@ -86,23 +89,23 @@ func (s *Store) Post(ctx context.Context, ev ledger.Event) (posted bool, err err
 	return true, nil
 }
 
-// requireFundedEscrow locks the escrow account row so concurrent releases for
-// the same gig are serialised, then checks it holds enough.
-func requireFundedEscrow(ctx context.Context, tx pgx.Tx, account string, amount int64) error {
+// requireFunds locks the account row so concurrent debits of it are
+// serialised, then checks it holds enough.
+func requireFunds(ctx context.Context, tx pgx.Tx, account string, amount int64) error {
 	var id int64
 	err := tx.QueryRow(ctx, `SELECT id FROM accounts WHERE name = $1 FOR UPDATE`, account).Scan(&id)
 	if errors.Is(err, pgx.ErrNoRows) {
-		return fmt.Errorf("%w: %s has no funding", ledger.ErrEscrowNotFunded, account)
+		return fmt.Errorf("%w: %s has never been credited", ledger.ErrInsufficientFunds, account)
 	}
 	if err != nil {
-		return fmt.Errorf("lock escrow: %w", err)
+		return fmt.Errorf("lock %s: %w", account, err)
 	}
 	var balance int64
 	if err := tx.QueryRow(ctx, `SELECT `+balanceSum+` FROM lines WHERE account_id = $1`, id).Scan(&balance); err != nil {
-		return fmt.Errorf("escrow balance: %w", err)
+		return fmt.Errorf("balance of %s: %w", account, err)
 	}
 	if balance < amount {
-		return fmt.Errorf("%w: %s holds %d, release needs %d", ledger.ErrEscrowNotFunded, account, balance, amount)
+		return fmt.Errorf("%w: %s holds %d, debit needs %d", ledger.ErrInsufficientFunds, account, balance, amount)
 	}
 	return nil
 }

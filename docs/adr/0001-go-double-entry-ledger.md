@@ -41,7 +41,7 @@ Account balance is `credits - debits` (liability view), i.e.
 ## Release before fund
 
 A release needs an escrow account whose balance covers it. Otherwise posting
-fails with `ErrEscrowNotFunded`, nothing is written (not even the
+fails with `ErrInsufficientFunds`, nothing is written (not even the
 `processed_events` row), and the message is left on the queue. It is retried
 after the visibility timeout, which covers the funding event arriving late
 (standard queues do not order). After `maxReceiveCount` receives the queue's
@@ -56,6 +56,5 @@ makes a wrong state visible in the books.
 ## Consequences and next steps
 
 - The HTTP API is internal, unauthenticated and read-only.
-- Next: payout of `candidate_payable` (a `payout.completed` event debiting it),
-  refunds from escrow, and tracing via the `traceparent` attribute (already
-  logged).
+- Refunds and payouts: see [ADR 0002](0002-refunds-and-payouts.md).
+- Next: tracing via the `traceparent` attribute (already logged).

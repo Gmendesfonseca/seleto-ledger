@@ -22,7 +22,7 @@ func TestParseEventRejects(t *testing.T) {
 	cases := map[string]string{
 		"not json":          `{`,
 		"bad uuid":          strings.Replace(fundedBody, "0b0f7a52-6d0e-4c52-9d2a-6f2f4a1d9b11", "nope", 1),
-		"unknown type":      strings.Replace(fundedBody, "escrow.funded", "escrow.refunded", 1),
+		"unknown type":      strings.Replace(fundedBody, "escrow.funded", "escrow.disputed", 1),
 		"other currency":    strings.Replace(fundedBody, `"BRL"`, `"USD"`, 1),
 		"zero amount":       strings.Replace(fundedBody, "25000", "0", 1),
 		"negative amount":   strings.Replace(fundedBody, "25000", "-5", 1),
@@ -63,6 +63,40 @@ func TestReleasedPostsEscrowToCandidatePayable(t *testing.T) {
 	want := []Line{
 		{Account: "escrow:g1", Direction: Debit, AmountCents: 25000},
 		{Account: "candidate_payable:p1", Direction: Credit, AmountCents: 25000},
+	}
+	assertLines(t, entry.Lines, want)
+}
+
+func TestRefundedPostsEscrowToPSPClearing(t *testing.T) {
+	body := strings.Replace(fundedBody, "escrow.funded", "escrow.refunded", 1)
+	ev, err := ParseEvent([]byte(body))
+	if err != nil {
+		t.Fatal(err)
+	}
+	entry, err := ev.Entry()
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []Line{
+		{Account: "escrow:g1", Direction: Debit, AmountCents: 25000},
+		{Account: "psp_clearing", Direction: Credit, AmountCents: 25000},
+	}
+	assertLines(t, entry.Lines, want)
+}
+
+func TestPayoutPaidPostsCandidatePayableToPSPClearing(t *testing.T) {
+	body := strings.Replace(fundedBody, "escrow.funded", "payout.paid", 1)
+	ev, err := ParseEvent([]byte(body))
+	if err != nil {
+		t.Fatal(err)
+	}
+	entry, err := ev.Entry()
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []Line{
+		{Account: "candidate_payable:p1", Direction: Debit, AmountCents: 25000},
+		{Account: "psp_clearing", Direction: Credit, AmountCents: 25000},
 	}
 	assertLines(t, entry.Lines, want)
 }

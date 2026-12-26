@@ -9,8 +9,9 @@ const (
 	Credit Direction = "credit"
 )
 
-// AccountPSPClearing is where money enters the platform from the payment
-// service provider.
+// AccountPSPClearing is where money enters and leaves the platform through the
+// payment service provider. It is the only account that may be debited beyond
+// its balance.
 const AccountPSPClearing = "psp_clearing"
 
 func EscrowAccount(gigID string) string { return "escrow:" + gigID }
@@ -35,6 +36,8 @@ type Entry struct {
 //
 //	escrow.funded   debit psp_clearing,  credit escrow:<gigId>
 //	escrow.released debit escrow:<gigId>, credit candidate_payable:<profileId>
+//	escrow.refunded debit escrow:<gigId>, credit psp_clearing
+//	payout.paid     debit candidate_payable:<profileId>, credit psp_clearing
 func (e Event) Entry() (Entry, error) {
 	if err := e.Validate(); err != nil {
 		return Entry{}, err
@@ -51,6 +54,16 @@ func (e Event) Entry() (Entry, error) {
 		lines = []Line{
 			{Account: EscrowAccount(e.Data.GigID), Direction: Debit, AmountCents: amount},
 			{Account: CandidatePayableAccount(e.Data.ProfileID), Direction: Credit, AmountCents: amount},
+		}
+	case EscrowRefunded:
+		lines = []Line{
+			{Account: EscrowAccount(e.Data.GigID), Direction: Debit, AmountCents: amount},
+			{Account: AccountPSPClearing, Direction: Credit, AmountCents: amount},
+		}
+	case PayoutPaid:
+		lines = []Line{
+			{Account: CandidatePayableAccount(e.Data.ProfileID), Direction: Debit, AmountCents: amount},
+			{Account: AccountPSPClearing, Direction: Credit, AmountCents: amount},
 		}
 	default:
 		return Entry{}, fmt.Errorf("%w: unsupported type %q", ErrInvalidEvent, e.Type)

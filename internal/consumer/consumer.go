@@ -1,4 +1,4 @@
-// Package consumer long-polls the escrow event queue and posts each message
+// Package consumer long-polls the event queue and posts each message
 // to the ledger. A message is deleted only after its posting has committed.
 package consumer
 
@@ -106,8 +106,8 @@ func (c *Consumer) handle(ctx context.Context, m types.Message) {
 	defer cancel()
 	posted, err := c.poster.Post(postCtx, ev)
 	switch {
-	case errors.Is(err, ledger.ErrEscrowNotFunded):
-		log.Warn("escrow not funded yet, retrying after visibility timeout", "error", err)
+	case errors.Is(err, ledger.ErrInsufficientFunds):
+		log.Warn("insufficient funds, retrying after visibility timeout", "error", err)
 		return
 	case err != nil:
 		log.Error("post failed, leaving message for redelivery", "error", err)

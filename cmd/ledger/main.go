@@ -1,4 +1,4 @@
-// Command ledger consumes escrow events from SQS into the double-entry
+// Command ledger consumes escrow and payout events from SQS into the double-entry
 // ledger and serves the internal read-only HTTP API.
 package main
 

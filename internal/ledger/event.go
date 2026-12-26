@@ -1,5 +1,5 @@
 // Package ledger holds the domain model of the double-entry ledger: the
-// escrow events it consumes and the posting rules that turn them into
+// escrow and payout events it consumes and the posting rules that turn them into
 // balanced journal entries.
 package ledger
 
@@ -16,6 +16,8 @@ type EventType string
 const (
 	EscrowFunded   EventType = "escrow.funded"
 	EscrowReleased EventType = "escrow.released"
+	EscrowRefunded EventType = "escrow.refunded"
+	PayoutPaid     EventType = "payout.paid"
 )
 
 // Currency is the only currency the ledger accepts.
@@ -27,10 +29,10 @@ var (
 	// ErrInvalidEvent marks a message that can never be posted, however often
 	// it is retried.
 	ErrInvalidEvent = errors.New("invalid event")
-	// ErrEscrowNotFunded marks a release that has no (or not enough) funded
-	// escrow behind it yet. It is retryable: the funding event may still be
-	// in flight.
-	ErrEscrowNotFunded = errors.New("escrow not funded")
+	// ErrInsufficientFunds marks an event whose debit account does not (yet)
+	// hold the amount. It is retryable: the event that credits the account may
+	// still be in flight.
+	ErrInsufficientFunds = errors.New("insufficient funds")
 )
 
 var uuidPattern = regexp.MustCompile(`^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$`)
@@ -51,6 +53,14 @@ type EventData struct {
 	Currency    string `json:"currency"`
 }
 
+func (t EventType) known() bool {
+	switch t {
+	case EscrowFunded, EscrowReleased, EscrowRefunded, PayoutPaid:
+		return true
+	}
+	return false
+}
+
 func ParseEvent(body []byte) (Event, error) {
 	var ev Event
 	if err := json.Unmarshal(body, &ev); err != nil {
@@ -66,7 +76,7 @@ func (e Event) Validate() error {
 	switch {
 	case !uuidPattern.MatchString(e.EventID):
 		return invalid("eventId must be a UUID")
-	case e.Type != EscrowFunded && e.Type != EscrowReleased:
+	case !e.Type.known():
 		return invalid("unsupported type %q", e.Type)
 	case e.OccurredAt.IsZero():
 		return invalid("occurredAt is required")

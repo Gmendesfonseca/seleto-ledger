@@ -108,8 +108,8 @@ func (dupPoster) Post(context.Context, ledger.Event) (bool, error) { return fals
 
 func TestProcessingFailureLeavesMessageForRedelivery(t *testing.T) {
 	for name, err := range map[string]error{
-		"database error":    errors.New("connection reset"),
-		"escrow not funded": ledger.ErrEscrowNotFunded,
+		"database error":     errors.New("connection reset"),
+		"insufficient funds": ledger.ErrInsufficientFunds,
 	} {
 		t.Run(name, func(t *testing.T) {
 			f := &fakeSQS{batches: [][]types.Message{{msg("h1", body)}}}
